@@ -17,6 +17,8 @@ const erreurSuppression = ref('')
 const suppressionEnCours = ref(false)
 
 const supprimerRealisation = async (realisation) => {
+    if (suppressionEnCours.value) return
+
     // Demande une confirmation avant toute suppression définitive.
     const confirmation = window.confirm(
         'Voulez-vous vraiment supprimer la réalisation "' + realisation.nom + '" ?'
@@ -29,84 +31,28 @@ const supprimerRealisation = async (realisation) => {
     erreurSuppression.value = ''
     suppressionEnCours.value = true
 
-    // Vérifie la session, puis confirme que la réalisation appartient à l'utilisateur connecté.
-    const { data: authData, error: authError } = await supabase.auth.getUser()
+    try {
+        const { error: rpcError } = await supabase.rpc('supprimer_realisation_atomique', {
+            p_id_situation: Number(realisation.id_situation)
+        })
 
-    if (authError) {
-        erreurSuppression.value = 'Impossible de vérifier votre session : ' + authError.message
-        suppressionEnCours.value = false
-        return
-    }
+        if (rpcError) {
+            erreurSuppression.value =
+                'Impossible de supprimer la réalisation (aucune donnée n’a été perdue) : ' +
+                rpcError.message
+            return
+        }
 
-    if (!authData.user) {
-        erreurSuppression.value = 'Aucun utilisateur connecté.'
-        suppressionEnCours.value = false
-        return
-    }
-
-    const { data: realisationVerifiee, error: verificationError } = await supabase
-        .from('situation')
-        .select('id_situation')
-        .eq('id_situation', realisation.id_situation)
-        .eq('id_utilisateur', authData.user.id)
-        .maybeSingle()
-
-    if (verificationError) {
+        // Retire la ligne du tableau uniquement après confirmation de la suppression atomique.
+        realisations.value = realisations.value.filter(
+            (item) => item.id_situation !== realisation.id_situation
+        )
+    } catch (err) {
         erreurSuppression.value =
-            'Impossible de vérifier la réalisation : ' + verificationError.message
+            'Une erreur inattendue est survenue lors de la suppression.'
+    } finally {
         suppressionEnCours.value = false
-        return
     }
-
-    if (!realisationVerifiee) {
-        erreurSuppression.value =
-            'Cette réalisation est introuvable ou ne vous appartient pas.'
-        suppressionEnCours.value = false
-        return
-    }
-
-    // Supprime d'abord les associations pour respecter les clés étrangères éventuelles.
-    const { error: liaisonsError } = await supabase
-        .from('valider')
-        .delete()
-        .eq('id_situation', realisationVerifiee.id_situation)
-
-    if (liaisonsError) {
-        erreurSuppression.value =
-            'Impossible de supprimer les compétences associées : ' + liaisonsError.message
-        suppressionEnCours.value = false
-        return
-    }
-
-    // Le filtre par utilisateur complète les règles RLS côté base de données.
-    const { data: realisationSupprimee, error: suppressionError } = await supabase
-        .from('situation')
-        .delete()
-        .eq('id_situation', realisationVerifiee.id_situation)
-        .eq('id_utilisateur', authData.user.id)
-        .select('id_situation')
-        .maybeSingle()
-
-    if (suppressionError) {
-        erreurSuppression.value =
-            'Les compétences ont été retirées, mais la réalisation n’a pas pu être supprimée : ' +
-            suppressionError.message
-        suppressionEnCours.value = false
-        return
-    }
-
-    if (!realisationSupprimee) {
-        erreurSuppression.value =
-            'Les compétences ont été retirées, mais la réalisation n’a pas été supprimée.'
-        suppressionEnCours.value = false
-        return
-    }
-
-    // Retire la ligne du tableau uniquement après confirmation de la suppression en base.
-    realisations.value = realisations.value.filter(
-        (item) => item.id_situation !== realisationSupprimee.id_situation
-    )
-    suppressionEnCours.value = false
 }
 
 // --------------------------------------- Affichage ---------------------------------------

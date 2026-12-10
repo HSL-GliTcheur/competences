@@ -173,7 +173,6 @@ async function creerCollaborateur() {
 
 <template>
   <main>
-    <p><RouterLink to="/rh">Retour au tableau de bord RH</RouterLink></p>
 
     <h1>Créer un collaborateur</h1>
     <p>

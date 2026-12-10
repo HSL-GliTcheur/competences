@@ -1,8 +1,8 @@
 <script setup>
-import { ref, reactive, onMounted, computed, watch } from 'vue'
+import { ref, reactive, onMounted, onUnmounted, computed, watch } from 'vue'
 import { supabase } from '../../lib/supabase'
 import Icone from '@/components/Icone.vue'
-import { envoieIA } from '@/services/iaService.js'
+import { envoieIARealisation } from '@/services/iaService.js'
 import { realisationSchema } from '@/schemas/RealisationSchemas'
 
 // 2. États de la page
@@ -12,6 +12,10 @@ const utilisateur = ref(null)
 const listeCompetences = ref([])
 const listeCategories = ref([])
 const chargementIA = ref(false)
+const delaiRestantIA = ref(0)
+let intervalleDelaiIA = null
+const enregistrement = ref(false)
+const erreurEnregistrement = ref('')
 
 // Filtres
 const recherche = ref('')
@@ -33,6 +37,35 @@ const form = reactive({
   competencesSelect: []
 })
 
+const cleDelaiIA = () => `delai-ia-realisation-${utilisateur.value.id}`
+
+const actualiserDelaiIA = () => {
+  const cle = cleDelaiIA()
+  const valeurFin = window.localStorage.getItem(cle)
+  const fin = Number(valeurFin)
+
+  if (!valeurFin || !Number.isFinite(fin) || fin <= Date.now()) {
+    window.localStorage.removeItem(cle)
+    delaiRestantIA.value = 0
+    if (intervalleDelaiIA) {
+      window.clearInterval(intervalleDelaiIA)
+      intervalleDelaiIA = null
+    }
+    return
+  }
+
+  delaiRestantIA.value = Math.ceil((fin - Date.now()) / 1000)
+  if (!intervalleDelaiIA) {
+    intervalleDelaiIA = window.setInterval(actualiserDelaiIA, 1000)
+  }
+}
+
+const gererChangementDelaiIA = (event) => {
+  if (utilisateur.value && event.key === cleDelaiIA()) {
+    actualiserDelaiIA()
+  }
+}
+
 // 4. Connexion et récupération des données
 onMounted(async () => {
   const { data: authData, error: authError } = await supabase.auth.getUser()
@@ -43,6 +76,8 @@ onMounted(async () => {
   }
 
   utilisateur.value = authData.user
+  window.addEventListener('storage', gererChangementDelaiIA)
+  actualiserDelaiIA()
 
   // Récupération de TOUTES les catégories
   const { data: catData, error: catError } = await supabase.from('categorie').select('*')
@@ -54,6 +89,13 @@ onMounted(async () => {
     alert('Erreur chargement : ' + compError.message)
   } else {
     listeCompetences.value = compData
+  }
+})
+
+onUnmounted(() => {
+  window.removeEventListener('storage', gererChangementDelaiIA)
+  if (intervalleDelaiIA) {
+    window.clearInterval(intervalleDelaiIA)
   }
 })
 
@@ -118,10 +160,17 @@ const competencesFiltrees = computed(() => {
 })
 
 const cocherCompetencesAvecIA = async () => {
-  chargementIA.value = true
+  if (chargementIA.value) return
 
   try {
-    const reponse = await envoieIA(form.description, listeCompetences.value)
+    actualiserDelaiIA()
+    if (delaiRestantIA.value > 0) return
+
+    window.localStorage.setItem(cleDelaiIA(), String(Date.now() + 90000))
+    actualiserDelaiIA()
+    chargementIA.value = true
+
+    const reponse = await envoieIARealisation(form.description, listeCompetences.value)
 
     // Le service doit renvoyer le tableau JSON de codes demandé dans le prompt.
     const codesProposes = JSON.parse(reponse)
@@ -159,7 +208,10 @@ const cocherCompetencesAvecIA = async () => {
 
 // 6. Soumission du formulaire
 const enregistrerRealisation = async () => {
+  if (enregistrement.value) return
+
   erreursChamps.value = {}
+  erreurEnregistrement.value = ''
 
   const validation = realisationSchema.safeParse({
     type: form.type,
@@ -181,53 +233,50 @@ const enregistrerRealisation = async () => {
     return
   }
 
-  // Insertion Situation avec les données nettoyées par Zod
-  const { data: situationData, error: sitError } = await supabase
-    .from('situation')
-    .insert([{
-      nom: validation.data.nom,
-      description: validation.data.description,
-      date_debut: validation.data.date_debut,
-      date_fin: validation.data.date_fin || null,
-      type: validation.data.type,
-      source: validation.data.source || '',
-      id_utilisateur: utilisateur.value.id
-    }]).select()
+  enregistrement.value = true
 
-  if (sitError) {
-    alert('Erreur (Situation) : ' + sitError.message)
-    return
+  try {
+    const competenceIds = Array.from(
+      new Set(validation.data.competencesSelect.map((id) => Number(id)))
+    )
+
+    const { error: rpcError } = await supabase.rpc('creer_realisation_atomique', {
+      p_nom: validation.data.nom,
+      p_description: validation.data.description,
+      p_date_debut: validation.data.date_debut,
+      p_date_fin: validation.data.date_fin || null,
+      p_type: validation.data.type,
+      p_source: validation.data.source || '',
+      p_competence_ids: competenceIds
+    })
+
+    if (rpcError) {
+      erreurEnregistrement.value =
+        'Impossible d’enregistrer la réalisation (aucune donnée partielle n’a été créée) : ' +
+        rpcError.message
+      return
+    }
+
+    alert('Réalisation ajoutée avec succès !')
+
+    // Reset uniquement après succès complet
+    form.type = ''
+    form.nom = ''
+    form.description = ''
+    form.date_debut = ''
+    form.date_fin = ''
+    form.source = ''
+    form.competencesSelect = []
+    recherche.value = ''
+    afficherUniquementCochees.value = false
+    blocSelectionne.value = ''
+    categorieSelectionnee.value = ''
+  } catch (err) {
+    erreurEnregistrement.value =
+      'Une erreur inattendue est survenue lors de l’enregistrement.'
+  } finally {
+    enregistrement.value = false
   }
-
-  const idSit = situationData[0].id_situation
-
-  // Insertion Liaisons
-  const liaisons = validation.data.competencesSelect.map(idComp => ({
-    id_situation: idSit,
-    id_competence: idComp
-  }))
-
-  const { error: valError } = await supabase.from('valider').insert(liaisons)
-
-  if (valError) {
-    alert('Erreur (Liaison) : ' + valError.message)
-    return
-  }
-
-  alert("Réalisation ajoutée avec succès !")
-
-  // Reset
-  form.type = ''
-  form.nom = ''
-  form.description = ''
-  form.date_debut = ''
-  form.date_fin = ''
-  form.source = ''
-  form.competencesSelect = []
-  recherche.value = ''
-  afficherUniquementCochees.value = false
-  blocSelectionne.value = ''
-  categorieSelectionnee.value = ''
 }
 </script>
 
@@ -242,6 +291,11 @@ const enregistrerRealisation = async () => {
     </div>
 
     <form v-if="utilisateur" class="sc-pile" novalidate @submit.prevent="enregistrerRealisation">
+      <div v-if="erreurEnregistrement" class="sc-alerte sc-alerte--erreur" role="alert">
+        <Icone nom="erreur" />
+        <div>{{ erreurEnregistrement }}</div>
+      </div>
+
       <div class="sc-carte sc-form-colonnes">
 
         <!-- Colonne gauche : la réalisation -->
@@ -283,12 +337,14 @@ const enregistrerRealisation = async () => {
           <div class="sc-champ">
             <label class="sc-label" for="description">Description</label>
             <textarea id="description" class="sc-input" v-model="form.description" rows="3"
-              placeholder="Contexte, objectif, outils utilisés, résultat obtenu…" required></textarea>
+              placeholder="Contexte, objectif, outils utilisés, résultat obtenu…" :disabled="chargementIA"
+              required></textarea>
             <p v-if="erreursChamps.description" class="sc-texte-2" role="alert">{{ erreursChamps.description }}</p>
             <button v-if="form.description.length > 25" type="button" class="sc-btn sc-btn--contour"
-              :disabled="chargementIA" :aria-busy="chargementIA" @click="cocherCompetencesAvecIA">
+              :disabled="chargementIA || delaiRestantIA > 0" :aria-busy="chargementIA" @click="cocherCompetencesAvecIA">
               <span v-if="chargementIA" class="sc-chargement" aria-hidden="true"></span>
               <span v-if="chargementIA">Analyse en cours…</span>
+              <span v-else-if="delaiRestantIA > 0">Nouvelle demande dans {{ delaiRestantIA }} s</span>
               <span v-else>Demander à l'IA de cocher les compétences</span>
             </button>
           </div>
@@ -378,9 +434,12 @@ const enregistrerRealisation = async () => {
       <div class="sc-barre-actions">
         <span class="sc-barre-actions__info"><strong>{{ form.competencesSelect.length }}</strong> <span
             class="sc-masque-mobile">compétence(s) </span>sélectionnée(s)</span>
-        <button type="submit" class="sc-btn sc-btn--accent" :disabled="listeCompetences.length === 0">
-          <Icone nom="check" />
-          <span>Enregistrer<span class="sc-masque-mobile"> la réalisation</span></span>
+        <button type="submit" class="sc-btn sc-btn--accent" :disabled="listeCompetences.length === 0 || enregistrement"
+          :aria-busy="enregistrement">
+          <span v-if="enregistrement" class="sc-chargement" aria-hidden="true"></span>
+          <Icone v-else nom="check" />
+          <span>{{ enregistrement ? 'Enregistrement…' : 'Enregistrer' }}<span v-if="!enregistrement"
+              class="sc-masque-mobile"> la réalisation</span></span>
         </button>
       </div>
 

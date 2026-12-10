@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, watch, onUnmounted } from 'vue'
+import { ref, computed, watch, onUnmounted, nextTick } from 'vue'
 import { useRoute } from 'vue-router'
 import { supabase } from '@/lib/supabase'
 
@@ -29,6 +29,10 @@ const colors = [
 ]
 
 let previousOverflow = ''
+// Accessibilité de la modale
+const modalRef = ref(null)
+let elementOrigine = null
+const SELECTEUR_FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
 
 
 // Formatage des informations
@@ -154,7 +158,9 @@ const toggleRealizations = () => {
 
 // Affichage des détails
 
-const openRealization = (realization) => {
+const openRealization = (realization, event) => {
+    // On mémorise la carte d'origine pour lui rendre le focus à la fermeture
+    elementOrigine = event?.currentTarget || document.activeElement
     selectedRealization.value = realization
 }
 
@@ -211,12 +217,42 @@ const loadPortfolio = async () => {
     }
 }
 
-const handleEscape = (event) => {
+const handleKeydown = (event) => {
     if (event.key === 'Escape') {
         closeRealization()
+        return
+    }
+
+    // Piège à focus : Tab et Maj+Tab tournent en boucle dans la modale
+    if (event.key !== 'Tab' || !modalRef.value) return
+
+    const elements = [...modalRef.value.querySelectorAll(SELECTEUR_FOCUSABLE)]
+    if (elements.length === 0) return
+
+    const premier = elements[0]
+    const dernier = elements[elements.length - 1]
+    const actif = document.activeElement
+
+    if (event.shiftKey && (actif === premier || !modalRef.value.contains(actif))) {
+        event.preventDefault()
+        dernier.focus()
+    } else if (!event.shiftKey && (actif === dernier || !modalRef.value.contains(actif))) {
+        event.preventDefault()
+        premier.focus()
     }
 }
 
+// Rend le focus à la carte d'origine, ou à un élément de repli si elle a disparu
+const rendreLeFocus = () => {
+    if (elementOrigine && document.body.contains(elementOrigine)) {
+        elementOrigine.focus()
+    } else {
+        const repli = document.querySelector('.realizations-list .realization')
+            || document.querySelector('.back-btn')
+        repli?.focus()
+    }
+    elementOrigine = null
+}
 
 // Chargement initial et changement de collaborateur
 watch(
@@ -226,16 +262,22 @@ watch(
 )
 
 
-watch(selectedRealization, (value, oldValue) => {
+watch(selectedRealization, async (value, oldValue) => {
     if (value && !oldValue) {
         previousOverflow = document.body.style.overflow
         document.body.style.overflow = 'hidden'
+        window.addEventListener('keydown', handleKeydown)
 
-        window.addEventListener('keydown', handleEscape)
+        // On attend que la modale soit dans la page pour y placer le focus
+        await nextTick()
+        modalRef.value?.querySelector(SELECTEUR_FOCUSABLE)?.focus()
+
     } else if (!value && oldValue) {
         document.body.style.overflow = previousOverflow
+        window.removeEventListener('keydown', handleKeydown)
 
-        window.removeEventListener('keydown', handleEscape)
+        await nextTick()
+        rendreLeFocus()
     }
 })
 
@@ -244,7 +286,7 @@ onUnmounted(() => {
         document.body.style.overflow = previousOverflow
     }
 
-    window.removeEventListener('keydown', handleEscape)
+    window.removeEventListener('keydown', handleKeydown)
 })
 </script>
 
@@ -358,7 +400,7 @@ onUnmounted(() => {
                             <div class="realizations-list">
 
                                 <button v-for="realization in displayedRealizations" :key="realization.id_situation"
-                                    class="realization" type="button" @click="openRealization(realization)">
+                                    class="realization" type="button" @click="openRealization(realization, $event)">
 
                                     <div class="realization-info">
 
@@ -476,7 +518,7 @@ onUnmounted(() => {
 
                             <div v-if="selectedRealization" class="modal-overlay" @click.self="closeRealization">
 
-                                <div class="realization-modal" role="dialog" aria-modal="true"
+                                <div ref="modalRef" class="realization-modal" role="dialog" aria-modal="true"
                                     aria-labelledby="realization-modal-title">
 
                                     <!-- En-tête -->
@@ -506,7 +548,7 @@ onUnmounted(() => {
 
                                     <!-- Contenu -->
 
-                                    <div class="modal-body">
+                                    <div class="modal-body" tabindex="0">
 
                                         <!-- Description -->
 

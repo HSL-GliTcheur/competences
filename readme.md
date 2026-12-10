@@ -21,6 +21,23 @@ Une fois cela fais, on a un dossier avec tout le code du site.
 
 ---
 
+## Démarrer l'application en local :
+
+**Version de Node requise :** `^22.18.0` ou `>=24.12.0` (champ `engines` du `package.json`). Vérifier avec `node -v`.
+
+1. `npm install` (installe les dépendances à partir du `package-lock.json`)
+2. Créer le fichier `.env` avec `VITE_SUPABASE_URL` et `VITE_SUPABASE_ANON_KEY`
+3. `npm run dev` puis ouvrir http://localhost:5173/
+4. `npm run build` pour compiler le site dans `dist/`
+
+Au démarrage, la console doit afficher `Local: http://localhost:5173/` et `Network: use --host to expose` : le serveur de développement n'est accessible que depuis sa propre machine.
+
+> **Sécurité :** ne pas lancer le serveur de développement avec `--host` et ne pas ajouter `server.host` dans `vite.config.js`. Exposer le serveur Vite au réseau rend le projet vulnérable (avis GHSA-p4f5-76q4-ffq7, Vite ≤ 8.3.6). Le projet utilise Vite `^8.4.2`, version corrigée.
+>
+> Avant de mettre à jour une dépendance (`npm install ...`), arrêter `npm run dev` : sinon Windows bloque le remplacement des fichiers en cours d'utilisation (erreur `EPERM`).
+
+---
+
 ## Setup Supabase* 
 *(Documentation faite par Hugo)*
 

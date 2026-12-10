@@ -224,6 +224,8 @@ onMounted(async () => {
 })
 
 const enregistrerModifications = async () => {
+    if (enregistrement.value) return
+
     erreurEnregistrement.value = ''
 
     const validation = realisationSchema.safeParse({
@@ -243,88 +245,44 @@ const enregistrerModifications = async () => {
 
     enregistrement.value = true
 
-    // Met à jour la ligne existante avec les données validées et nettoyées par Zod
-    const { data: situationMiseAJour, error: situationError } = await supabase
-        .from('situation')
-        .update({
-            type: validation.data.type,
-            nom: validation.data.nom,
-            description: validation.data.description,
-            date_debut: validation.data.date_debut,
-            date_fin: validation.data.date_fin || null,
-            source: validation.data.source || null
+    try {
+        const competenceIds = Array.from(
+            new Set(validation.data.competencesSelect.map((id) => Number(id)))
+        )
+
+        const { data: idSituationModifiee, error: rpcError } = await supabase.rpc(
+            'modifier_realisation_atomique',
+            {
+                p_id_situation: Number(route.params.id),
+                p_nom: validation.data.nom,
+                p_description: validation.data.description,
+                p_date_debut: validation.data.date_debut,
+                p_date_fin: validation.data.date_fin || null,
+                p_type: validation.data.type,
+                p_source: validation.data.source || '',
+                p_competence_ids: competenceIds
+            }
+        )
+
+        if (rpcError) {
+            erreurEnregistrement.value =
+                'Impossible de modifier la réalisation (les données initiales ont été conservées) : ' +
+                rpcError.message
+            return
+        }
+
+        competencesInitiales.value = [...competenceIds]
+
+        await router.push({
+            name: 'voir-realisation',
+            params: { id: idSituationModifiee || route.params.id }
         })
-        .eq('id_situation', route.params.id)
-        .eq('id_utilisateur', utilisateur.value.id)
-        .select('id_situation')
-        .maybeSingle()
-
-    if (situationError) {
-        erreurEnregistrement.value = 'Impossible de modifier la réalisation : ' + situationError.message
+    } catch (err) {
+        erreurEnregistrement.value =
+            'Une erreur inattendue est survenue lors de la modification.'
+    } finally {
         enregistrement.value = false
-        return
     }
-
-    if (!situationMiseAJour) {
-        erreurEnregistrement.value = 'La réalisation est introuvable ou vous ne pouvez pas la modifier.'
-        enregistrement.value = false
-        return
-    }
-
-    // Compare les sélections pour ne créer que les nouveaux liens et supprimer les liens retirés.
-    const competencesAAjouter = validation.data.competencesSelect.filter(
-        (idCompetence) => !competencesInitiales.value.includes(idCompetence)
-    )
-
-    if (competencesAAjouter.length > 0) {
-        const nouvellesLiaisons = competencesAAjouter.map((idCompetence) => ({
-            id_situation: situationMiseAJour.id_situation,
-            id_competence: idCompetence
-        }))
-
-        const { error: ajoutLiaisonsError } = await supabase
-            .from('valider')
-            .insert(nouvellesLiaisons)
-
-        if (ajoutLiaisonsError) {
-            erreurEnregistrement.value =
-                'La réalisation a été modifiée, mais l’ajout de compétences a échoué : ' +
-                ajoutLiaisonsError.message
-            enregistrement.value = false
-            return
-        }
-
-        competencesInitiales.value = [
-            ...competencesInitiales.value,
-            ...competencesAAjouter
-        ]
-    }
-
-    const competencesARetirer = competencesInitiales.value.filter(
-        (idCompetence) => !validation.data.competencesSelect.includes(idCompetence)
-    )
-
-    if (competencesARetirer.length > 0) {
-        const { error: suppressionLiaisonsError } = await supabase
-            .from('valider')
-            .delete()
-            .eq('id_situation', situationMiseAJour.id_situation)
-            .in('id_competence', competencesARetirer)
-
-        if (suppressionLiaisonsError) {
-            erreurEnregistrement.value =
-                'La réalisation a été modifiée, mais la suppression de compétences a échoué : ' +
-                suppressionLiaisonsError.message
-            enregistrement.value = false
-            return
-        }
-    }
-
-    enregistrement.value = false
-    await router.push({
-        name: 'voir-realisation',
-        params: { id: situationMiseAJour.id_situation }
-    })
 }
 </script>
 
@@ -456,7 +414,7 @@ const enregistrerModifications = async () => {
             <!-- Barre d'envoi (reste visible en bas de l'écran si la page défile) -->
             <div class="sc-barre-actions">
                 <span class="sc-barre-actions__info"><strong>{{ form.competencesSelect.length }}</strong> <span class="sc-masque-mobile">compétence(s) </span>sélectionnée(s)</span>
-                <button type="submit" class="sc-btn sc-btn--accent" :disabled="enregistrement">
+                <button type="submit" class="sc-btn sc-btn--accent" :disabled="enregistrement" :aria-busy="enregistrement">
                     <span v-if="enregistrement" class="sc-chargement"></span>
                     <Icone v-else nom="check" />
                     <span>{{ enregistrement ? 'Enregistrement…' : 'Enregistrer' }}<span v-if="!enregistrement" class="sc-masque-mobile"> les modifications</span></span>
