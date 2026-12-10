@@ -10,6 +10,7 @@ import NewCollaborateur from "@/views/rh-dashboard/NewCollaborateur.vue"
 import Portfolio from "@/views/rh-dashboard/Portfolio.vue"
 import Synthese from "@/views/rh-dashboard/Synthese.vue"
 import Bilan from "@/views/rh-dashboard/Bilan.vue"
+import RechercheFiltres from "@/views/rh-dashboard/Recherche-filtres.vue"
 import CompetencesAttendues from "@/views/rh-dashboard/CompetencesAttendues.vue"
 
 import Realisations from "@/views/Realisations/Realisations.vue"
@@ -134,6 +135,15 @@ const routes = [
     path: '/rh/synthese',
     name: 'rh-synthese',
     component: Synthese,
+    meta: {
+      requiresAuth: true,
+      roles: ['rh']
+    }
+  }, 
+  {
+    path: '/rh/recherche-filtres',
+    name: 'rh-recherche-filtres',
+    component: RechercheFiltres,
     meta: {
       requiresAuth: true,
       roles: ['rh']

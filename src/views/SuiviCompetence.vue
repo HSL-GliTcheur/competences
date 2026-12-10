@@ -19,11 +19,13 @@ onMounted(async () => {
 
     // Récupération des variables utilisateurs
     const {data:authData,error:authError} = await supabase.auth.getUser()
+
     // Récupération des compétences
     const { data : compData, error : compError } = await supabase
         .from('competence')
         .select('*')
     if (!compError) listeCompetences.value = compData
+
     // Récupération des compétences ayant une réalisation attitrée
     const { data : compEData, error: compEError} = await supabase
         .from('competence')

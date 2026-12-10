@@ -30,3 +30,14 @@ export async function getReferentiel() {
         categories: resCategories.data
     }
 }
+
+// Récupérer les collaborateurs sans les membres du pôle RH
+
+export async function getCollaborateurs() {
+    const { data, error } = await supabase.rpc('get_collaborateurs_recherche')
+
+    if (error) {
+        throw error
+    }
+    return data
+}
