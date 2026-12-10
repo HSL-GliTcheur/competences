@@ -59,7 +59,30 @@ where (schemaname = 'public' and tablename in ('categorie', 'competence', 'situa
    or (schemaname = 'auth' and tablename = 'users')
 order by tablename, policyname;
 
--- 4. Privilèges de tables/colonnes et rôles PostgreSQL (sans informations d'authentification).
+-- 4. Déclencheurs applicatifs et fonctions exécutées.
+select
+    trigger_schema,
+    event_object_schema as table_schema,
+    event_object_table as table_name,
+    trigger_name,
+    action_timing,
+    event_manipulation,
+    action_orientation,
+    action_condition,
+    action_statement,
+    pg_get_triggerdef(t.oid, true) as trigger_definition,
+    p.oid::regprocedure as trigger_function,
+    pg_get_functiondef(p.oid) as function_definition
+from information_schema.triggers info
+join pg_namespace n on n.nspname = info.event_object_schema
+join pg_class c on c.relnamespace = n.oid and c.relname = info.event_object_table
+join pg_trigger t on t.tgrelid = c.oid and t.tgname = info.trigger_name
+join pg_proc p on p.oid = t.tgfoid
+where not t.tgisinternal
+  and info.event_object_schema in ('public', 'auth')
+order by table_schema, table_name, trigger_name;
+
+-- 5. Privilèges de tables/colonnes et rôles PostgreSQL (sans informations d'authentification).
 select grantee, table_schema, table_name, privilege_type, is_grantable
 from information_schema.role_table_grants
 where (table_schema = 'public' and table_name in ('categorie', 'competence', 'situation', 'valider'))
@@ -94,7 +117,7 @@ join pg_roles granted_role on granted_role.oid = membership.roleid
 join pg_roles grantor_role on grantor_role.oid = membership.grantor
 order by member, granted_role;
 
--- 5. RPC effectivement appelées par le front : signatures, options de sécurité,
+-- 6. RPC effectivement appelées par le front : signatures, options de sécurité,
 -- définitions et droits EXECUTE effectifs des rôles habituels/personnalisés.
 with frontend_rpc(function_name) as (
     values
@@ -107,6 +130,9 @@ with frontend_rpc(function_name) as (
         ('get_collaborator_competences'),
         ('get_collaborateurs_competences'),
         ('get_skills_summary'),
+        ('creer_realisation_atomique'),
+        ('modifier_realisation_atomique'),
+        ('supprimer_realisation_atomique'),
         ('definir_role_collaborateur'),
         ('finaliser_role_collaborateur'),
         ('export_portfolio')

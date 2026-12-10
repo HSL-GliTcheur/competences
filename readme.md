@@ -655,6 +655,9 @@ pas l'inventaire des colonnes et contraintes relevé dans l'instance autorisée.
 | `get_collaborator_competences` | `p_user_id` | Portfolio, Bilan | Couverture par catégorie |
 | `get_collaborateurs_competences` | — | `services/rhService.js` | Compétences validées par collaborateur |
 | `get_skills_summary` | — | rh-dashboard/Bilan, Synthese | Synthèse globale |
+| `creer_realisation_atomique` | `p_nom`, `p_description`, `p_date_debut`, `p_date_fin`, `p_type`, `p_source`, `p_competence_ids` | FormulaireRealisation | Créer une réalisation et ses compétences atomiquement |
+| `modifier_realisation_atomique` | `p_id_situation`, champs de réalisation, `p_competence_ids` | modifierRealisation | Modifier une réalisation et ses compétences atomiquement |
+| `supprimer_realisation_atomique` | `p_id_situation` | Realisations | Supprimer une réalisation et ses compétences atomiquement |
 | `finaliser_role_collaborateur` | `p_user_uuid` | NewCollaborateur | Attribuer le rôle `collaborateur` si le JWT est RH; succès idempotent |
 | `export_portfolio` | — | Realisations | Données du portfolio PDF connecté |
 
@@ -674,8 +677,8 @@ sur la base restent à lancer avec `npm run test:supabase` dans l'environnement 
 1. Un membre habilité exécute chaque requête de `supabase/reference.sql` dans le SQL
    Editor de l'instance concernée, ou via `psql` avec un compte en lecture du catalogue.
    Ces requêtes ne lisent aucune ligne des tables métier. Elles retournent les colonnes,
-   contraintes/index, état RLS et politiques, privilèges, rôles/membres, signatures,
-   définitions et droits d'exécution des RPC utilisées par le front.
+   contraintes/index, état RLS et politiques, triggers et leurs fonctions, privilèges,
+   rôles/membres, signatures, définitions et droits d'exécution des RPC utilisées par le front.
 2. Conserver les résultats détaillés dans l'espace documentaire à accès contrôlé de
    l'équipe. Avant toute publication, vérifier les définitions de fonction pour retirer
    les éventuels secrets codés en dur ; ne jamais versionner un dump de données ou les
@@ -699,14 +702,15 @@ sur la base restent à lancer avec `npm run test:supabase` dans l'environnement 
    faire ces opérations sur une instance partagée ou de production.
 4. Copier `.env.test.example` vers `.env.test`, puis renseigner les clés locales et les
    identifiants du compte RH synthétique. Le lanceur refuse toute URL qui ne pointe pas
-   vers `localhost` ou une adresse loopback. `SUPABASE_TEST_SERVICE_ROLE_KEY` est
-   uniquement la clé locale de nettoyage ; ne pas la partager ni la committer.
+   vers `localhost` ou une adresse loopback. `SUPABASE_TEST_SERVICE_ROLE_KEY` sert
+   uniquement à préparer et nettoyer les fixtures locales ; ne pas la partager ni la committer.
 5. Exécuter `npm run test:supabase`. Les tests créent deux comptes synthétiques via
    Auth, testent l'attribution de rôle par le RH, les accès invité/collaborateur/RH aux
    réalisations et RPC RH, l'isolation inter-collaborateurs et l'accès aux données du
    portfolio utilisées pour le PDF. Les comptes et réalisations créés sont supprimés
-   après exécution. Le test vérifie aussi que jsPDF peut générer un PDF à partir du
-   contrat exporté ; le rendu visuel du navigateur reste à vérifier dans le parcours UI.
+   après exécution. Le test transmet le résultat du RPC au même générateur PDF que
+   l'application (`src/services/portfolioPdfService.js`) et vérifie le PDF produit ;
+   le rendu visuel du navigateur reste à vérifier dans le parcours UI.
 
 Les résultats attendus sont distincts : invité sans réalisation privée; chaque
 collaborateur ne lit/modifie que ses réalisations; un collaborateur ne peut exécuter

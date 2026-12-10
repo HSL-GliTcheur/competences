@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { createClient } from '@supabase/supabase-js'
+import { genererPortfolioPdf } from '../../src/services/portfolioPdfService.js'
 
 const accessDenied = (error) =>
   error.code === '42501' ||
@@ -65,14 +67,38 @@ test('Supabase: scopes invités, collaborateurs, RH et export du portfolio', asy
   const guest = createClient(SUPABASE_TEST_URL, SUPABASE_TEST_ANON_KEY, authOptions)
   const createdUsers = []
   const createdSituationIds = []
+  const createdCompetenceIds = []
+  const createdCategoryIds = []
 
   t.after(async () => {
     const cleanupErrors = []
     if (createdSituationIds.length) {
+      const { error: liaisonError } = await admin
+        .from('valider')
+        .delete()
+        .in('id_situation', createdSituationIds)
+      if (liaisonError) cleanupErrors.push(liaisonError)
+
       const { error } = await admin
         .from('situation')
         .delete()
         .in('id_situation', createdSituationIds)
+      if (error) cleanupErrors.push(error)
+    }
+
+    if (createdCompetenceIds.length) {
+      const { error } = await admin
+        .from('competence')
+        .delete()
+        .in('id_competence', createdCompetenceIds)
+      if (error) cleanupErrors.push(error)
+    }
+
+    if (createdCategoryIds.length) {
+      const { error } = await admin
+        .from('categorie')
+        .delete()
+        .in('id_categorie', createdCategoryIds)
       if (error) cleanupErrors.push(error)
     }
 
@@ -114,7 +140,10 @@ test('Supabase: scopes invités, collaborateurs, RH et export du portfolio', asy
     assert.ifError(roleError)
     assert.equal(roleData?.[0]?.user_uuid, data.user.id)
     assert.equal(roleData?.[0]?.assigned_role, 'collaborateur')
-    assert.ok(Object.hasOwn(roleData[0], 'email_confirmed_at'))
+    assert.ok(
+      roleData[0].email_confirmed_at,
+      'Synthetic integration accounts must have the expected confirmed status'
+    )
 
     const retry = await rh.rpc('finaliser_role_collaborateur', {
       p_user_uuid: data.user.id
@@ -160,24 +189,55 @@ test('Supabase: scopes invités, collaborateurs, RH et export du portfolio', asy
   const rhSessionAfterCreation = await rh.auth.getUser()
   assert.ifError(rhSessionAfterCreation.error)
   assert.equal(rhSessionAfterCreation.data.user?.role, 'rh')
+
+  const { data: category, error: categoryError } = await admin
+    .from('categorie')
+    .insert({
+      code: `IT-${randomUUID().slice(0, 8)}`,
+      nom: 'Synthetic integration category',
+      id_categorie1: null
+    })
+    .select('id_categorie')
+    .single()
+  assert.ifError(categoryError)
+  createdCategoryIds.push(category.id_categorie)
+
+  const { data: competence, error: competenceError } = await admin
+    .from('competence')
+    .insert({
+      code: `IT-${randomUUID().slice(0, 8)}`,
+      nom: 'Synthetic integration skill',
+      id_categorie: category.id_categorie
+    })
+    .select('id_competence')
+    .single()
+  assert.ifError(competenceError)
+  createdCompetenceIds.push(competence.id_competence)
+
   const markerA = `integration-a-${randomUUID()}`
   const markerB = `integration-b-${randomUUID()}`
+  const creationArgs = (marker) => ({
+    p_nom: marker,
+    p_description: `Synthetic integration fixture ${marker}`,
+    p_date_debut: '2026-01-01',
+    p_date_fin: null,
+    p_type: 'Professionnelle',
+    p_source: 'integration-test',
+    p_competence_ids: [competence.id_competence]
+  })
 
   const createSituation = async (client, id, marker) => {
-    const { data, error } = await client
-      .from('situation')
-      .insert({
-        nom: marker,
-        description: `Synthetic integration fixture ${marker}`,
-        date_debut: '2026-01-01',
-        date_fin: null,
-        type: 'Professionnelle',
-        source: 'integration-test',
-        id_utilisateur: id
-      })
-      .select('id_situation')
-      .single()
+    const { error } = await client
+      .rpc('creer_realisation_atomique', creationArgs(marker))
     assert.ifError(error)
+
+    const { data, error: readError } = await client
+      .from('situation')
+      .select('id_situation')
+      .eq('id_utilisateur', id)
+      .eq('nom', marker)
+      .single()
+    assert.ifError(readError)
     assert.ok(data?.id_situation, 'The collaborator must be able to create a realization')
     createdSituationIds.push(data.id_situation)
     return data.id_situation
@@ -203,14 +263,19 @@ test('Supabase: scopes invités, collaborateurs, RH et export du portfolio', asy
   assert.ifError(ownRead.error)
   assert.equal(ownRead.data.nom, markerA)
 
-  const ownUpdate = await collaboratorA.client
-    .from('situation')
-    .update({ description: `Updated ${markerA}` })
-    .eq('id_situation', situationA)
-    .select('id_situation')
-    .single()
+  const ownUpdate = await collaboratorA.client.rpc('modifier_realisation_atomique', {
+    p_id_situation: situationA,
+    ...creationArgs(`${markerA}-updated`)
+  })
   assert.ifError(ownUpdate.error)
-  assert.equal(ownUpdate.data.id_situation, situationA)
+  const updatedOwnRead = await collaboratorA.client
+    .from('situation')
+    .select('id_situation, nom, description')
+    .eq('id_situation', situationA)
+    .single()
+  assert.ifError(updatedOwnRead.error)
+  assert.equal(updatedOwnRead.data.nom, `${markerA}-updated`)
+  assert.equal(updatedOwnRead.data.description, `Synthetic integration fixture ${markerA}-updated`)
 
   const otherRead = await collaboratorA.client
     .from('situation')
@@ -218,12 +283,13 @@ test('Supabase: scopes invités, collaborateurs, RH et export du portfolio', asy
     .eq('id_situation', situationB)
   expectDeniedOrEmpty(otherRead, 'cross-collaborator read')
 
-  const otherUpdate = await collaboratorA.client
-    .from('situation')
-    .update({ description: `Unauthorized ${markerB}` })
-    .eq('id_situation', situationB)
-    .select('id_situation')
-  expectDeniedOrEmpty(otherUpdate, 'cross-collaborator update')
+  const otherUpdate = await collaboratorA.client.rpc('modifier_realisation_atomique', {
+    p_id_situation: situationB,
+    ...creationArgs(`unauthorized-${markerB}`)
+  })
+  if (otherUpdate.error) {
+    assert.ok(accessDenied(otherUpdate.error), 'cross-collaborator update must be denied')
+  }
 
   const unchangedOtherSituation = await collaboratorB.client
     .from('situation')
@@ -235,6 +301,34 @@ test('Supabase: scopes invités, collaborateurs, RH et export du portfolio', asy
     unchangedOtherSituation.data.description,
     `Synthetic integration fixture ${markerB}`
   )
+
+  const guestCreate = await guest.rpc('creer_realisation_atomique', creationArgs(`guest-${markerA}`))
+  expectRpcDenied(guestCreate, 'guest creation RPC')
+
+  const guestUpdate = await guest.rpc('modifier_realisation_atomique', {
+    p_id_situation: situationA,
+    ...creationArgs(`guest-${markerA}`)
+  })
+  expectRpcDenied(guestUpdate, 'guest update RPC')
+
+  const guestDelete = await guest.rpc('supprimer_realisation_atomique', {
+    p_id_situation: situationA
+  })
+  expectRpcDenied(guestDelete, 'guest delete RPC')
+
+  const otherDelete = await collaboratorA.client.rpc('supprimer_realisation_atomique', {
+    p_id_situation: situationB
+  })
+  if (otherDelete.error) {
+    assert.ok(accessDenied(otherDelete.error), 'cross-collaborator delete must be denied')
+  }
+  const otherSituationAfterDelete = await collaboratorB.client
+    .from('situation')
+    .select('id_situation')
+    .eq('id_situation', situationB)
+    .single()
+  assert.ifError(otherSituationAfterDelete.error)
+  assert.equal(otherSituationAfterDelete.data.id_situation, situationB)
 
   const rhRpcCases = [
     ['get_collaborators_count', undefined],
@@ -295,15 +389,33 @@ test('Supabase: scopes invités, collaborateurs, RH et export du portfolio', asy
   const guestExport = await guest.rpc('export_portfolio')
   expectRpcDenied(guestExport, 'guest RPC export_portfolio')
 
-  const { jsPDF } = await import('jspdf')
-  const pdf = new jsPDF()
-  const ownRealization = exportResult.data.realisations.find((realisation) =>
-    toSearchableString(realisation).includes(markerA)
-  )
-  assert.ok(ownRealization, 'PDF export must include the current user realization')
-  pdf.text(ownRealization.nom || markerA, 10, 10)
-  const pdfOutput = pdf.output()
-  assert.ok(pdfOutput.includes(markerA), 'The generated PDF must contain its synthetic data')
-  const pdfBytes = new TextEncoder().encode(pdfOutput)
+  const loadFont = async (name) => {
+    const bytes = await readFile(
+      new URL(`../../node_modules/dejavu-fonts-ttf/ttf/${name}`, import.meta.url)
+    )
+    return `data:font/ttf;base64,${bytes.toString('base64')}`
+  }
+  const [regularFontUrl, boldFontUrl] = await Promise.all([
+    loadFont('DejaVuSans.ttf'),
+    loadFont('DejaVuSans-Bold.ttf')
+  ])
+  const pdfOutput = await genererPortfolioPdf(exportResult.data, 'INTEGRATION TEST', {
+    regularFontUrl,
+    boldFontUrl,
+    download: false
+  })
+  const pdfBytes = new Uint8Array(pdfOutput)
   assert.equal(new TextDecoder().decode(pdfBytes.slice(0, 5)), '%PDF-')
+  assert.ok(pdfBytes.byteLength > 5000, 'The application PDF renderer must produce a populated PDF')
+
+  const ownDelete = await collaboratorA.client.rpc('supprimer_realisation_atomique', {
+    p_id_situation: situationA
+  })
+  assert.ifError(ownDelete.error)
+  const deletedOwnSituation = await collaboratorA.client
+    .from('situation')
+    .select('id_situation')
+    .eq('id_situation', situationA)
+  assert.ifError(deletedOwnSituation.error)
+  assert.deepEqual(deletedOwnSituation.data, [])
 })
