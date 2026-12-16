@@ -155,7 +155,7 @@ const paginatedCollaborators = computed(() => {
     const start = (currentPage.value - 1) * pageSize.value
     const end = start + pageSize.value
 
-    return filteredCollaborators.value.slice(start, end)
+    return collabSort.value.slice(start, end)
 })
 
 const nextPage = () => {
@@ -179,7 +179,7 @@ const resetFilters = () => {
 }
 
 // Retour à la première page après une recherche
-watch([search, selectedFilter, pageSize], () => {
+watch([search, selectedFilter, pageSize, sensSort, sortColonne], () => {
     currentPage.value = 1
 })
 
@@ -191,7 +191,7 @@ onMounted(() => {
 
 // 8. Trie des colonnes du tableau
 const collabSort = computed (() => {
-    return [...paginatedCollaborators.value].sort((a, b) => {
+    return [...filteredCollaborators.value].sort((a, b) => {
         const va = a[sortColonne.value]
         const vb = b[sortColonne.value]
  
@@ -320,7 +320,7 @@ function sortCollab(nom_colonne) {
                             <tbody>
 
                                 <tr
-                                    v-for="collaborator in collabSort"
+                                    v-for="collaborator in paginatedCollaborators"
                                     :key="collaborator.id"
                                 >
 
