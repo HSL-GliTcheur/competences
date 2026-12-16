@@ -607,7 +607,7 @@ Dans `Realisations.vue`, le bouton « Exporter en PDF » appelle la RPC `export_
 
 > Cette section décrit les appels détectés dans le code client, pas une preuve de l'état
 > déployé. Les définitions, contraintes et droits effectifs sont à relever sur
-> l'environnement Supabase autorisé avec [`supabase/reference.sql`](./supabase/reference.sql).
+> l'environnement Supabase autorisé selon la procédure décrite ci-dessous.
 
 #### Tables utilisées par le front
 
@@ -671,6 +671,7 @@ pas l'inventaire des colonnes et contraintes relevé dans l'instance autorisée.
 | `get_collaborator_realizations` | `p_user_id` | rh-dashboard/Portfolio | Réalisations ciblées |
 | `get_collaborator_competences` | `p_user_id` | Portfolio, Bilan | Couverture par catégorie |
 | `get_collaborateurs_competences` | — | `services/rhService.js` | Compétences validées par collaborateur |
+| `get_collaborateurs_recherche` | — | `services/rhService.js` | Liste des collaborateurs pour la recherche |
 | `get_skills_summary` | — | rh-dashboard/Bilan, Synthese | Synthèse globale |
 | `creer_realisation_atomique` | `p_nom`, `p_description`, `p_date_debut`, `p_date_fin`, `p_type`, `p_source`, `p_competence_ids` | FormulaireRealisation | Créer une réalisation et ses compétences atomiquement |
 | `modifier_realisation_atomique` | `p_id_situation`, champs de réalisation, `p_competence_ids` | modifierRealisation | Modifier une réalisation et ses compétences atomiquement |
@@ -678,61 +679,155 @@ pas l'inventaire des colonnes et contraintes relevé dans l'instance autorisée.
 | `finaliser_role_collaborateur` | `p_user_uuid` | NewCollaborateur | Attribuer le rôle `collaborateur` si le JWT est RH; succès idempotent |
 | `export_portfolio` | — | Realisations | Données du portfolio PDF connecté |
 
-Les rôles qui peuvent exécuter ces fonctions ne sont pas prouvables depuis le code
-client : relever les privilèges `EXECUTE` et le contenu des fonctions dans
-[`supabase/reference.sql`](./supabase/reference.sql). La vérification d'autorisation
-reste celle des tests ci-dessous, pas celle du routeur.
+Les noms, paramètres et usages ci-dessus sont ceux repérés dans le frontend. Ils ne
+prouvent pas les droits réellement appliqués sur l'instance Supabase. Un membre habilité
+doit relever les privilèges effectifs et les définitions côté base avec les requêtes
+ci-dessous.
 
 La définition versionnée de `finaliser_role_collaborateur` est dans
 [`supabase/migrations/20261210101500_finaliser_role_collaborateur.sql`](./supabase/migrations/20261210101500_finaliser_role_collaborateur.sql).
 Appliquer cette migration à l'environnement Supabase avant de déployer le parcours RH.
-Le test unitaire autonome se lance avec `npm run test:account-flow`; les tests de rôles
-sur la base restent à lancer avec `npm run test:supabase` dans l'environnement isolé.
 
-#### Référence Supabase et validation des accès
+#### Obtenir la référence Supabase
 
-1. Un membre habilité exécute chaque requête de `supabase/reference.sql` dans le SQL
-   Editor de l'instance concernée, ou via `psql` avec un compte en lecture du catalogue.
-   Ces requêtes ne lisent aucune ligne des tables métier. Elles retournent les colonnes,
-   contraintes/index, état RLS et politiques, triggers et leurs fonctions, privilèges,
-   rôles/membres, signatures, définitions et droits d'exécution des RPC utilisées par le front.
-2. Conserver les résultats détaillés dans l'espace documentaire à accès contrôlé de
-   l'équipe. Avant toute publication, vérifier les définitions de fonction pour retirer
-   les éventuels secrets codés en dur ; ne jamais versionner un dump de données ou les
-   résultats non relus. Le fichier SQL versionné ici est la méthode reproductible, pas
-   une affirmation que l'instance déployée a déjà été inspectée.
-3. Pour les tests, démarrer une instance Supabase locale dédiée avec le CLI (initialiser
-   un projet CLI si nécessaire ; ce dépôt ne fournit pas `supabase/config.toml`). Un
-   membre autorisé peut en extraire uniquement le schéma applicatif dans un fichier
-   privé, sans afficher ni enregistrer l'URL de connexion :
+Le dépôt décrit les tables et RPC appelées par le frontend, mais ne contient pas les
+politiques RLS ni les définitions déployées des fonctions et déclencheurs. Un membre
+habilité peut les consulter dans **Supabase Dashboard → SQL Editor** sur le projet
+concerné. Exécuter séparément les requêtes de lecture ci-dessous; elles ne modifient
+pas la base et n'extraient aucune ligne des tables métier.
 
-   ```powershell
-   pg_dump --schema-only --no-owner --schema=public --file="C:\private\competences-schema.sql" "$env:SUPABASE_DATABASE_URL"
-   psql "$env:SUPABASE_TEST_DATABASE_URL" -f "C:\private\competences-schema.sql"
-   ```
+**Colonnes, contraintes et activation RLS des tables utilisées**
 
-   Recréer localement les rôles nécessaires d'après l'inventaire avant la restauration
-   des grants. Ne pas exporter/restaurer les rôles globaux ou des données Auth. La stack
-   Supabase locale fournit son propre schéma `auth`. Configurer l'instance locale pour
-   confirmer automatiquement les comptes de test, créer le compte synthétique
-   `rh-test@example.invalid`, puis lui attribuer le rôle `rh` dans `auth.users`. Ne jamais
-   faire ces opérations sur une instance partagée ou de production.
-4. Copier `.env.test.example` vers `.env.test`, puis renseigner les clés locales et les
-   identifiants du compte RH synthétique. Le lanceur refuse toute URL qui ne pointe pas
-   vers `localhost` ou une adresse loopback. `SUPABASE_TEST_SERVICE_ROLE_KEY` sert
-   uniquement à préparer et nettoyer les fixtures locales ; ne pas la partager ni la committer.
-5. Exécuter `npm run test:supabase`. Les tests créent deux comptes synthétiques via
-   Auth, testent l'attribution de rôle par le RH, les accès invité/collaborateur/RH aux
-   réalisations et RPC RH, l'isolation inter-collaborateurs et l'accès aux données du
-   portfolio utilisées pour le PDF. Les comptes et réalisations créés sont supprimés
-   après exécution. Le test transmet le résultat du RPC au même générateur PDF que
-   l'application (`src/services/portfolioPdfService.js`) et vérifie le PDF produit ;
-   le rendu visuel du navigateur reste à vérifier dans le parcours UI.
+```sql
+select table_schema, table_name, ordinal_position, column_name, data_type,
+       udt_name, is_nullable, column_default
+from information_schema.columns
+where (table_schema = 'public'
+       and table_name in ('categorie', 'competence', 'situation', 'valider'))
+   or (table_schema = 'auth' and table_name = 'users')
+order by table_schema, table_name, ordinal_position;
 
-Les résultats attendus sont distincts : invité sans réalisation privée; chaque
-collaborateur ne lit/modifie que ses réalisations; un collaborateur ne peut exécuter
-les RPC RH; le RH peut exécuter ces RPC et créer des comptes collaborateurs; l'export
-du collaborateur ne contient pas les données synthétiques de l'autre compte.
+select n.nspname as table_schema, c.relname as table_name,
+       c.relrowsecurity as rls_enabled, c.relforcerowsecurity as rls_forced,
+       con.conname as constraint_name, con.contype as constraint_type,
+       pg_get_constraintdef(con.oid, true) as definition
+from pg_class c
+join pg_namespace n on n.oid = c.relnamespace
+left join pg_constraint con on con.conrelid = c.oid
+where ((n.nspname = 'public'
+        and c.relname in ('categorie', 'competence', 'situation', 'valider'))
+    or (n.nspname = 'auth' and c.relname = 'users'))
+  and c.relkind in ('r', 'p')
+order by n.nspname, c.relname, con.contype, con.conname;
+
+select schemaname, tablename, indexname, indexdef
+from pg_indexes
+where (schemaname = 'public'
+       and tablename in ('categorie', 'competence', 'situation', 'valider'))
+   or (schemaname = 'auth' and tablename = 'users')
+order by schemaname, tablename, indexname;
+```
+
+**Politiques RLS**
+
+```sql
+select schemaname, tablename, policyname, permissive, roles, cmd,
+       qual as using_expression, with_check
+from pg_policies
+where (schemaname = 'public'
+       and tablename in ('categorie', 'competence', 'situation', 'valider'))
+   or (schemaname = 'auth' and tablename = 'users')
+order by schemaname, tablename, policyname;
+```
+
+**Déclencheurs et fonctions appelées**
+
+```sql
+select info.trigger_schema, info.event_object_schema as table_schema,
+       info.event_object_table as table_name, info.trigger_name,
+       info.action_timing, info.event_manipulation, info.action_orientation,
+       info.action_condition, pg_get_triggerdef(t.oid, true) as trigger_definition,
+       p.oid::regprocedure as trigger_function, pg_get_functiondef(p.oid) as function_definition
+from information_schema.triggers info
+join pg_namespace n on n.nspname = info.event_object_schema
+join pg_class c on c.relnamespace = n.oid and c.relname = info.event_object_table
+join pg_trigger t on t.tgrelid = c.oid and t.tgname = info.trigger_name
+join pg_proc p on p.oid = t.tgfoid
+where not t.tgisinternal and info.event_object_schema in ('public', 'auth')
+order by table_schema, table_name, trigger_name;
+```
+
+**Privilèges de tables/colonnes, rôles et appartenances**
+
+```sql
+select grantee, table_schema, table_name, privilege_type, is_grantable
+from information_schema.role_table_grants
+where (table_schema = 'public'
+       and table_name in ('categorie', 'competence', 'situation', 'valider'))
+   or (table_schema = 'auth' and table_name = 'users')
+order by table_schema, table_name, grantee, privilege_type;
+
+select grantee, table_schema, table_name, column_name, privilege_type, is_grantable
+from information_schema.column_privileges
+where (table_schema = 'public'
+       and table_name in ('categorie', 'competence', 'situation', 'valider'))
+   or (table_schema = 'auth' and table_name = 'users')
+order by table_schema, table_name, column_name, grantee, privilege_type;
+
+select rolname, rolsuper, rolinherit, rolcreaterole, rolcreatedb,
+       rolcanlogin, rolbypassrls
+from pg_roles
+order by rolname;
+
+select member_role.rolname as member, granted_role.rolname as granted_role,
+       grantor_role.rolname as grantor, membership.admin_option
+from pg_auth_members membership
+join pg_roles member_role on member_role.oid = membership.member
+join pg_roles granted_role on granted_role.oid = membership.roleid
+join pg_roles grantor_role on grantor_role.oid = membership.grantor
+order by member, granted_role;
+```
+
+**Définitions RPC et droits `EXECUTE`**
+
+```sql
+with frontend_rpc(function_name) as (
+    values
+        ('get_collaborators_count'), ('get_competences_stats'),
+        ('get_active_collaborators'), ('get_collaborators'),
+        ('get_collaborator_profile'), ('get_collaborator_realizations'),
+        ('get_collaborator_competences'), ('get_collaborateurs_competences'),
+        ('get_collaborateurs_recherche'), ('get_skills_summary'),
+        ('creer_realisation_atomique'), ('modifier_realisation_atomique'),
+        ('supprimer_realisation_atomique'), ('definir_role_collaborateur'),
+        ('finaliser_role_collaborateur'), ('export_portfolio')
+)
+select requested.function_name, n.nspname as function_schema,
+       p.oid::regprocedure as signature, pg_get_function_arguments(p.oid) as arguments,
+       pg_get_function_result(p.oid) as result_type, p.prosecdef as security_definer,
+       p.proconfig as function_settings, pg_get_functiondef(p.oid) as definition,
+       r.rolname as database_role,
+       has_function_privilege(r.oid, p.oid, 'EXECUTE') as can_execute
+from frontend_rpc requested
+left join pg_proc p
+    on p.proname = requested.function_name
+   and p.pronamespace in (select oid from pg_namespace where nspname in ('public', 'auth'))
+left join pg_namespace n on n.oid = p.pronamespace
+cross join pg_roles r
+where r.rolname in ('anon', 'authenticated', 'service_role', 'collaborateur', 'rh')
+order by requested.function_name, p.oid::regprocedure, r.rolname;
+```
+
+Conserver les résultats détaillés dans l'espace documentaire à accès contrôlé de
+l'équipe. Les définitions de fonctions et de déclencheurs doivent être relues avant
+partage, car elles peuvent contenir des valeurs sensibles. Ne pas versionner de dump,
+de données d'utilisateurs ni les résultats bruts. Une absence de ligne dans
+`pg_policies` ou dans l'inventaire RPC doit être notée; elle ne prouve pas à elle seule
+que l'accès est sûr.
+
+La source versionnée décrit les contrats visibles par le frontend et la méthode pour
+relever le reste. Elle ne constitue pas un relevé vérifié de l'instance déployée : les
+politiques, déclencheurs et droits effectifs restent à confirmer par un membre autorisé.
 
 ---
 
